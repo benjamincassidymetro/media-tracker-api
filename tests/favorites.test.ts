@@ -3,25 +3,22 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { api } from './helpers/client.ts'
 import { createTestUser, deleteUser, getTestMediaId, type TestUser } from './helpers/setup.ts'
 
-/** Fetch several distinct media ids of a type so tests don't collide on one shared id. */
-async function getMediaIds(token: string, type: 'book' | 'movie' | 'show', count: number): Promise<number[]> {
-  const res = await api(`/media?type=${type}&limit=${count}`, { token })
-  if (!res.ok) throw new Error(`getMediaIds failed: ${res.status}`)
-  const items = (await res.json()) as { id: number }[]
-  if (items.length < count) throw new Error(`Need ${count} media of type "${type}", got ${items.length}`)
-  return items.slice(0, count).map((m) => m.id)
-}
-
+// supabase/seed.sql provides exactly one media item per type, so these three ids
+// are the full catalog available to tests. Scenarios below are sequenced so each
+// describe block leaves a known favorites state for the next one.
 describe('/favorites', () => {
   let user: TestUser
   let other: TestUser
-  // A pool of distinct media ids so each scenario can use its own without coupling.
-  let movieIds: number[]
+  let movieId: number
+  let showId: number
+  let bookId: number
 
   beforeAll(async () => {
     user = await createTestUser('favorites')
     other = await createTestUser('favorites-other')
-    movieIds = await getMediaIds(user.accessToken, 'movie', 6)
+    movieId = await getTestMediaId(user.accessToken, 'movie')
+    showId = await getTestMediaId(user.accessToken, 'show')
+    bookId = await getTestMediaId(user.accessToken, 'book')
   })
 
   afterAll(async () => {
@@ -30,34 +27,31 @@ describe('/favorites', () => {
   })
 
   // -------------------------------------------------------------------------
-  // POST /favorites
+  // POST /favorites                                     state after: {movie}
   // -------------------------------------------------------------------------
   describe('POST /favorites', () => {
     it('adds a favorite and returns the full entry with media', async () => {
-      const mediaId = movieIds[0]
       const res = await api('/favorites', {
         method: 'POST',
         token: user.accessToken,
-        body: JSON.stringify({ mediaId }),
+        body: JSON.stringify({ mediaId: movieId }),
       })
       expect(res.status).toBe(201)
       const body = await res.json()
-      expect(body).toMatchObject({ mediaId, userId: user.id })
+      expect(body).toMatchObject({ mediaId: movieId, userId: user.id })
       expect(typeof body.createdAt).toBe('string')
       expect(body.media).toBeDefined()
-      expect(body.media.id).toBe(mediaId)
+      expect(body.media.id).toBe(movieId)
     })
 
     it('returns 409 with DUPLICATE_FAVORITE on duplicate add', async () => {
-      const mediaId = movieIds[0]
       const res = await api('/favorites', {
         method: 'POST',
         token: user.accessToken,
-        body: JSON.stringify({ mediaId }),
+        body: JSON.stringify({ mediaId: movieId }),
       })
       expect(res.status).toBe(409)
-      const body = await res.json()
-      expect(body.code).toBe('DUPLICATE_FAVORITE')
+      expect((await res.json()).code).toBe('DUPLICATE_FAVORITE')
     })
 
     it('returns 400 MISSING_FIELDS when mediaId is absent', async () => {
@@ -83,26 +77,27 @@ describe('/favorites', () => {
     it('returns 401 without auth', async () => {
       const res = await api('/favorites', {
         method: 'POST',
-        body: JSON.stringify({ mediaId: movieIds[0] }),
+        body: JSON.stringify({ mediaId: movieId }),
       })
       expect(res.status).toBe(401)
     })
   })
 
   // -------------------------------------------------------------------------
-  // GET /favorites/{mediaId}  (status check for the Media Detail screen)
+  // GET /favorites/{mediaId}                            state: {movie}
   // -------------------------------------------------------------------------
   describe('GET /favorites/{mediaId}', () => {
     it('returns 200 with the favorite when favorited', async () => {
-      const res = await api(`/favorites/${movieIds[0]}`, { token: user.accessToken })
+      const res = await api(`/favorites/${movieId}`, { token: user.accessToken })
       expect(res.status).toBe(200)
       const body = await res.json()
-      expect(body).toMatchObject({ mediaId: movieIds[0], userId: user.id })
+      expect(body).toMatchObject({ mediaId: movieId, userId: user.id })
       expect(body.media).toBeDefined()
     })
 
     it('returns 404 for a media item that is not favorited (normal, not an error)', async () => {
-      const res = await api(`/favorites/${movieIds[5]}`, { token: user.accessToken })
+      // showId is not favorited until the next block.
+      const res = await api(`/favorites/${showId}`, { token: user.accessToken })
       expect(res.status).toBe(404)
     })
 
@@ -112,12 +107,12 @@ describe('/favorites', () => {
     })
 
     it('returns 401 without auth', async () => {
-      expect((await api(`/favorites/${movieIds[0]}`)).status).toBe(401)
+      expect((await api(`/favorites/${movieId}`)).status).toBe(401)
     })
   })
 
   // -------------------------------------------------------------------------
-  // GET /favorites  (list)
+  // GET /favorites                                      state after: {movie, show}
   // -------------------------------------------------------------------------
   describe('GET /favorites', () => {
     it('returns a bare array with pagination metadata in headers', async () => {
@@ -126,29 +121,29 @@ describe('/favorites', () => {
       expect(res.headers.get('x-has-more')).toMatch(/true|false/)
       const items = (await res.json()) as { mediaId: number }[]
       expect(Array.isArray(items)).toBe(true)
-      expect(items.some((i) => i.mediaId === movieIds[0])).toBe(true)
+      expect(items.some((i) => i.mediaId === movieId)).toBe(true)
     })
 
     it('orders by createdAt descending (newest favorite first)', async () => {
-      // movieIds[1] is favorited after movieIds[0], so it should sort ahead of it.
-      await api('/favorites', {
+      // showId is favorited after movieId, so it must sort ahead of it.
+      const add = await api('/favorites', {
         method: 'POST',
         token: user.accessToken,
-        body: JSON.stringify({ mediaId: movieIds[1] }),
+        body: JSON.stringify({ mediaId: showId }),
       })
+      expect(add.status).toBe(201)
 
       const res = await api('/favorites', { token: user.accessToken })
-      const items = (await res.json()) as { createdAt: string; mediaId: number; }[]
+      const items = (await res.json()) as { createdAt: string; mediaId: number }[]
 
-      // Whole list must be non-increasing by createdAt.
       for (let i = 1; i < items.length; i++) {
         expect(items[i - 1].createdAt >= items[i].createdAt).toBe(true)
       }
 
-      const idx0 = items.findIndex((i) => i.mediaId === movieIds[0])
-      const idx1 = items.findIndex((i) => i.mediaId === movieIds[1])
-      expect(idx1).toBeGreaterThanOrEqual(0)
-      expect(idx1).toBeLessThan(idx0)
+      const idxMovie = items.findIndex((i) => i.mediaId === movieId)
+      const idxShow = items.findIndex((i) => i.mediaId === showId)
+      expect(idxShow).toBeGreaterThanOrEqual(0)
+      expect(idxShow).toBeLessThan(idxMovie)
     })
 
     it('respects ?limit and signals more via X-Has-More', async () => {
@@ -177,8 +172,8 @@ describe('/favorites', () => {
         if (res.headers.get('x-has-more') !== 'true') break
         after = res.headers.get('x-next-cursor')
       }
-      expect(seen.has(movieIds[0])).toBe(true)
-      expect(seen.has(movieIds[1])).toBe(true)
+      expect(seen.has(movieId)).toBe(true)
+      expect(seen.has(showId)).toBe(true)
     })
 
     it('returns 401 without auth', async () => {
@@ -187,61 +182,51 @@ describe('/favorites', () => {
   })
 
   // -------------------------------------------------------------------------
-  // Independence from the library + no activity side-effect
+  // Independence from library + no activity  state after: {movie, show, book}
   // -------------------------------------------------------------------------
   describe('independence from library and activity', () => {
-    it('can favorite an item that is not in the library, and it does not appear in the library', async () => {
-      const mediaId = movieIds[2]
+    it('can favorite an item that is not in the library, and it stays out of the library', async () => {
       const favRes = await api('/favorites', {
         method: 'POST',
         token: user.accessToken,
-        body: JSON.stringify({ mediaId }),
+        body: JSON.stringify({ mediaId: bookId }),
       })
       expect(favRes.status).toBe(201)
 
-      // Not added to /library, so a library lookup should 404.
-      const libRes = await api(`/library/${mediaId}`, { token: user.accessToken })
-      expect(libRes.status).toBe(404)
+      // Never added to /library, so a library lookup must 404.
+      expect((await api(`/library/${bookId}`, { token: user.accessToken })).status).toBe(404)
     })
 
     it('can favorite an item that IS in the library, independent of its status', async () => {
-      const mediaId = movieIds[3]
+      // showId is already favorited; add it to the library too and assert coexistence.
       const addLib = await api('/library', {
         method: 'POST',
         token: user.accessToken,
-        body: JSON.stringify({ mediaId, status: 'finished' }),
+        body: JSON.stringify({ mediaId: showId, status: 'finished' }),
       })
       expect(addLib.status).toBe(201)
 
-      const favRes = await api('/favorites', {
-        method: 'POST',
-        token: user.accessToken,
-        body: JSON.stringify({ mediaId }),
-      })
-      expect(favRes.status).toBe(201)
+      expect((await api(`/favorites/${showId}`, { token: user.accessToken })).status).toBe(200)
+      expect((await api(`/library/${showId}`, { token: user.accessToken })).status).toBe(200)
 
-      // Both records coexist.
-      expect((await api(`/favorites/${mediaId}`, { token: user.accessToken })).status).toBe(200)
-      expect((await api(`/library/${mediaId}`, { token: user.accessToken })).status).toBe(200)
-
-      await api(`/library/${mediaId}`, { method: 'DELETE', token: user.accessToken })
+      // Removing the library entry must not remove the favorite.
+      await api(`/library/${showId}`, { method: 'DELETE', token: user.accessToken })
+      expect((await api(`/favorites/${showId}`, { token: user.accessToken })).status).toBe(200)
     })
 
     it('does not create an activity record when favoriting', async () => {
       // A dedicated user whose only action is favoriting — activity must stay empty.
       const quiet = await createTestUser('favorites-quiet')
       try {
-        const mediaId = await getTestMediaId(quiet.accessToken, 'book')
         await api('/favorites', {
           method: 'POST',
           token: quiet.accessToken,
-          body: JSON.stringify({ mediaId }),
+          body: JSON.stringify({ mediaId: bookId }),
         })
 
         const actRes = await api(`/users/${quiet.id}/activity`, { token: quiet.accessToken })
         expect(actRes.status).toBe(200)
-        const activities = (await actRes.json()) as unknown[]
-        expect(activities.length).toBe(0)
+        expect((await actRes.json()) as unknown[]).toEqual([])
       } finally {
         await deleteUser(quiet.id)
       }
@@ -249,11 +234,11 @@ describe('/favorites', () => {
   })
 
   // -------------------------------------------------------------------------
-  // DELETE /favorites/{mediaId}
+  // DELETE /favorites/{mediaId}                         state after: {show, book}
   // -------------------------------------------------------------------------
   describe('DELETE /favorites/{mediaId}', () => {
     it('removes the favorite and returns 204', async () => {
-      const res = await api(`/favorites/${movieIds[0]}`, {
+      const res = await api(`/favorites/${movieId}`, {
         method: 'DELETE',
         token: user.accessToken,
       })
@@ -261,21 +246,23 @@ describe('/favorites', () => {
     })
 
     it('404s on the single-item GET after removal', async () => {
-      const res = await api(`/favorites/${movieIds[0]}`, { token: user.accessToken })
-      expect(res.status).toBe(404)
+      expect((await api(`/favorites/${movieId}`, { token: user.accessToken })).status).toBe(404)
     })
 
     it('is idempotent — returns 204 even when the item was not favorited', async () => {
-      const res = await api(`/favorites/${movieIds[0]}`, {
+      const res = await api(`/favorites/${movieId}`, {
         method: 'DELETE',
         token: user.accessToken,
       })
       expect(res.status).toBe(204)
     })
 
+    it('leaves other favorites untouched', async () => {
+      expect((await api(`/favorites/${showId}`, { token: user.accessToken })).status).toBe(200)
+    })
+
     it('returns 401 without auth', async () => {
-      const res = await api(`/favorites/${movieIds[1]}`, { method: 'DELETE' })
-      expect(res.status).toBe(401)
+      expect((await api(`/favorites/${showId}`, { method: 'DELETE' })).status).toBe(401)
     })
   })
 
@@ -287,13 +274,13 @@ describe('/favorites', () => {
       const res = await api('/favorites', {
         method: 'PUT',
         token: user.accessToken,
-        body: JSON.stringify({ mediaId: movieIds[0] }),
+        body: JSON.stringify({ mediaId: movieId }),
       })
       expect(res.status).toBe(405)
     })
 
     it('returns 405 for PUT /favorites/{mediaId} — favorites have no status to change', async () => {
-      const res = await api(`/favorites/${movieIds[1]}`, {
+      const res = await api(`/favorites/${showId}`, {
         method: 'PUT',
         token: user.accessToken,
         body: JSON.stringify({}),
@@ -303,11 +290,10 @@ describe('/favorites', () => {
   })
 
   // -------------------------------------------------------------------------
-  // GET /users/{id}/favorites  (viewing another user's favorites)
+  // GET /users/{id}/favorites
   // -------------------------------------------------------------------------
   describe('GET /users/{id}/favorites', () => {
     it("returns another user's favorites without requiring a follow relationship", async () => {
-      const bookId = await getTestMediaId(other.accessToken, 'book')
       const addRes = await api('/favorites', {
         method: 'POST',
         token: other.accessToken,
@@ -329,8 +315,7 @@ describe('/favorites', () => {
       try {
         const res = await api(`/users/${loner.id}/favorites`, { token: user.accessToken })
         expect(res.status).toBe(200)
-        const items = (await res.json()) as unknown[]
-        expect(items).toEqual([])
+        expect((await res.json()) as unknown[]).toEqual([])
       } finally {
         await deleteUser(loner.id)
       }
