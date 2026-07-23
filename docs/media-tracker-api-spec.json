@@ -755,6 +755,65 @@
         }
       }
     },
+    "/users/{id}/favorites": {
+      "get": {
+        "summary": "Get a user's favorites",
+        "description": "Returns the favorited media of any user. Used on the User Profile screen. Favorites are world-readable to any authenticated user — no follow relationship is required. Sorted by createdAt descending.",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Cursor for the next page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of favorites",
+            "headers": {
+              "X-Next-Cursor": {
+                "$ref": "#/components/headers/X-Next-Cursor"
+              },
+              "X-Has-More": {
+                "$ref": "#/components/headers/X-Has-More"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Favorite"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/library": {
       "get": {
         "summary": "Get my library",
@@ -974,6 +1033,158 @@
         "responses": {
           "204": {
             "description": "Removed from library"
+          }
+        }
+      }
+    },
+    "/favorites": {
+      "get": {
+        "summary": "Get my favorites",
+        "description": "Returns the authenticated user's favorited media. Favorites are independent of library status — an item can be favorited whether or not it is in the library. Sorted by createdAt descending.",
+        "tags": [
+          "Favorites"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Cursor for the next page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of favorites",
+            "headers": {
+              "X-Next-Cursor": {
+                "$ref": "#/components/headers/X-Next-Cursor"
+              },
+              "X-Has-More": {
+                "$ref": "#/components/headers/X-Has-More"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Favorite"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add media to favorites",
+        "tags": [
+          "Favorites"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "mediaId"
+                ],
+                "properties": {
+                  "mediaId": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Added to favorites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This media item is already in the user's favorites.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/favorites/{mediaId}": {
+      "get": {
+        "summary": "Get a single favorite",
+        "description": "Returns the authenticated user's favorite entry for this media item. Use this on the Media Detail screen to check whether the item is favorited. Returns 404 if the item is not favorited — this is a normal, expected response, not an error condition.",
+        "tags": [
+          "Favorites"
+        ],
+        "parameters": [
+          {
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Favorite found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This media item is not in the user's favorites."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove from favorites",
+        "description": "Removes the media item from the authenticated user's favorites. Idempotent — returns 204 whether or not the item was favorited.",
+        "tags": [
+          "Favorites"
+        ],
+        "parameters": [
+          {
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed from favorites"
           }
         }
       }
@@ -1945,6 +2156,25 @@
             "format": "date-time"
           },
           "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "media": {
+            "$ref": "#/components/schemas/Media"
+          }
+        }
+      },
+      "Favorite": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mediaId": {
+            "type": "integer"
+          },
+          "createdAt": {
             "type": "string",
             "format": "date-time"
           },
