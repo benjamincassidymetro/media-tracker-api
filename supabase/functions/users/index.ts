@@ -5,9 +5,11 @@ import { db } from '../_shared/db.ts'
 import { decodeCursor, errorResponse, jsonResponse, paginatedResponse } from '../_shared/response.ts'
 import {
   formatActivity,
+  formatFavorite,
   formatLibraryItem,
   formatUser,
   type DbActivity,
+  type DbFavorite,
   type DbLibraryItem,
   type DbUser,
 } from '../_shared/types.ts'
@@ -423,6 +425,42 @@ async function handleUserLibrary(targetId: string, url: URL): Promise<Response> 
   )
 }
 
+async function handleUserFavorites(targetId: string, url: URL): Promise<Response> {
+  const limit = Math.min(parseInt(url.searchParams.get('limit') ?? '20', 10), 100)
+  const after = url.searchParams.get('after')
+
+  let qb = db
+    .from('favorites')
+    .select('*, media(*)')
+    .eq('user_id', targetId)
+    .order('created_at', { ascending: false })
+    .order('media_id', { ascending: false })
+    .limit(limit + 1)
+
+  if (after) {
+    const cursor = decodeCursor(after)
+    qb = qb.or(
+      `created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},media_id.lt.${cursor.media_id})`,
+    )
+  }
+
+  const { data, error } = await qb
+  if (error) {
+    console.error(error)
+    return errorResponse(500, 'Something went wrong. Please try again.')
+  }
+
+  const rows = (data ?? []) as DbFavorite[]
+  return paginatedResponse(
+    rows.slice(0, limit).map(formatFavorite),
+    limit,
+    (last) => {
+      const row = last as ReturnType<typeof formatFavorite>
+      return { created_at: row.createdAt, media_id: row.mediaId }
+    },
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -490,6 +528,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (subResource === 'library') {
     if (req.method === 'GET') return handleUserLibrary(targetUserId, url)
+    return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED')
+  }
+
+  if (subResource === 'favorites') {
+    if (req.method === 'GET') return handleUserFavorites(targetUserId, url)
     return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED')
   }
 

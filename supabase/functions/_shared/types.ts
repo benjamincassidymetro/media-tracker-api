@@ -48,6 +48,13 @@ export type DbLibraryItem = {
   media?: DbMedia
 }
 
+export type DbFavorite = {
+  user_id: string
+  media_id: number
+  created_at: string
+  media?: DbMedia
+}
+
 export type DbReview = {
   id: number
   user_id: string
@@ -207,6 +214,22 @@ export function formatLibraryItem(row: DbLibraryItem) {
     status: row.status,
     addedAt: row.added_at,
     updatedAt: row.updated_at,
+    media: row.media ? formatMedia(row.media) : undefined,
+  }
+}
+
+export type ApiFavorite = {
+  userId: string
+  mediaId: number
+  createdAt: string
+  media?: ApiMedia
+}
+
+export function formatFavorite(row: DbFavorite): ApiFavorite {
+  return {
+    userId: row.user_id,
+    mediaId: row.media_id,
+    createdAt: row.created_at,
     media: row.media ? formatMedia(row.media) : undefined,
   }
 }

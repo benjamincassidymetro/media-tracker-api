@@ -176,6 +176,7 @@ All errors use a standardized format:
 - `DUPLICATE_EMAIL` — email already registered
 - `DUPLICATE_USERNAME` — username already taken
 - `DUPLICATE_LIBRARY_ITEM` — item already in user's library
+- `DUPLICATE_FAVORITE` — item already in user's favorites
 - `DUPLICATE_REVIEW` — user already reviewed this media
 - `DUPLICATE_GOAL` — goal for this year/type already exists
 - `DUPLICATE_FOLLOW` — already following this user
